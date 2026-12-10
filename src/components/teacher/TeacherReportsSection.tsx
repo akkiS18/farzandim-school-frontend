@@ -45,6 +45,13 @@ export default function TeacherReportsSection({
   // Class selection
   const initialClassId = selectedClassId || (classes.length > 0 ? classes[0].id : "");
   const [reportClassId, setReportClassId] = useState<number | string>(initialClassId);
+  const passportEligibleClasses = useMemo(() => {
+    const mainClasses = classes.filter((c) => c.is_main_teacher);
+    return mainClasses.length > 0 ? mainClasses : classes;
+  }, [classes]);
+  const [passportClassIds, setPassportClassIds] = useState<string[]>(
+    initialClassId ? [String(initialClassId)] : []
+  );
 
   // Subject selection for journal: "all" or array of subject IDs
   const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>(["all"]);
@@ -166,16 +173,43 @@ export default function TeacherReportsSection({
   };
 
   // 1. EXPORT SOCIAL PASSPORT (Ijtimoiy pasport)
+  const togglePassportClass = (id: string) => {
+    setExportMessage(null);
+    setPassportClassIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const allPassportClassesSelected =
+    passportEligibleClasses.length > 0 &&
+    passportClassIds.length === passportEligibleClasses.length;
+
+  const toggleAllPassportClasses = () => {
+    setExportMessage(null);
+    if (allPassportClassesSelected) {
+      setPassportClassIds([]);
+    } else {
+      setPassportClassIds(passportEligibleClasses.map((c) => String(c.id)));
+    }
+  };
+
   const handleExportSocialPassport = async () => {
-    if (!reportClassId) {
-      setExportMessage({ type: "error", text: "Iltimos, avval sinfni tanlang." });
+    const targetIds =
+      passportClassIds.length > 0
+        ? passportClassIds
+        : reportClassId
+        ? [String(reportClassId)]
+        : [];
+    if (targetIds.length === 0) {
+      setExportMessage({ type: "error", text: "Iltimos, avval kamida bitta sinfni tanlang." });
       return;
     }
 
     setIsExportingPassport(true);
     setExportMessage(null);
 
-    const className = selectedClass?.name || `sinf_${reportClassId}`;
+    const singleClass = classes.find((c) => String(c.id) === targetIds[0]);
+    const className = singleClass?.name || `sinf_${targetIds[0]}`;
 
     try {
       const sId = typeof window !== "undefined" ? localStorage.getItem("school_id") || "" : "";
@@ -184,8 +218,13 @@ export default function TeacherReportsSection({
       };
       if (sId) headers["X-School-ID"] = sId;
 
+      const queryParam =
+        targetIds.length === 1
+          ? `class_id=${targetIds[0]}`
+          : `class_ids=${targetIds.join(",")}`;
+
       const res = await fetch(
-        `${API_URL}/api/schools/reports/social-passport?class_id=${reportClassId}`,
+        `${API_URL}/api/schools/reports/social-passport?${queryParam}`,
         { headers }
       );
 
@@ -194,17 +233,32 @@ export default function TeacherReportsSection({
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `ijtimoiy_pasport_${className}.xlsx`;
+        a.download =
+          targetIds.length === 1
+            ? `ijtimoiy_pasport_${className}.xlsx`
+            : `ijtimoiy_pasport_${targetIds.length}_sinf.xlsx`;
         document.body.appendChild(a);
         a.click();
         a.remove();
         window.URL.revokeObjectURL(url);
         setExportMessage({
           type: "success",
-          text: `${className} sinfining ijtimoiy pasporti muvaffaqiyatli yuklab olindi!`,
+          text:
+            targetIds.length === 1
+              ? `${className} sinfining ijtimoiy pasporti muvaffaqiyatli yuklab olindi!`
+              : `${targetIds.length} ta sinfning ijtimoiy pasporti alohida varaqlarda yuklab olindi!`,
         });
       } else {
-        throw new Error("Server ijtimoiy pasport endpointi javob bermadi, mijoz tomonidan yaratilmoqda...");
+        const errBody = await res.json().catch(() => null);
+        if (res.status === 403) {
+          setExportMessage({
+            type: "error",
+            text: errBody?.error || "Ruxsat berilmagan: siz ushbu sinf rahbari emassiz.",
+          });
+          setIsExportingPassport(false);
+          return;
+        }
+        throw new Error(errBody?.error || "Server ijtimoiy pasport endpointi javob bermadi");
       }
     } catch (err: any) {
       console.warn("Backend social passport export fallback to client-side:", err);
@@ -984,7 +1038,7 @@ export default function TeacherReportsSection({
                     Sinf Ijtimoiy Pasporti
                   </h3>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
-                    15 ustunli rasmiy jadval
+                    16 ustunli rasmiy jadval
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-1 leading-relaxed">
@@ -992,6 +1046,44 @@ export default function TeacherReportsSection({
                 </p>
               </div>
             </div>
+
+            {passportEligibleClasses.length > 1 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700">
+                    Sinflarni tanlang ({passportClassIds.length}/{passportEligibleClasses.length}):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleAllPassportClasses}
+                    className="text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+                  >
+                    {allPassportClassesSelected ? "Tozalash" : "Barchasini tanlash"}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {passportEligibleClasses.map((cls) => {
+                    const idStr = String(cls.id);
+                    const checked = passportClassIds.includes(idStr);
+                    return (
+                      <button
+                        key={cls.id}
+                        type="button"
+                        onClick={() => togglePassportClass(idStr)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold border transition cursor-pointer ${
+                          checked
+                            ? "bg-[#1E2B42] text-white border-[#1E2B42]"
+                            : "bg-slate-50 text-slate-700 border-neutral-300 hover:bg-slate-100"
+                        }`}
+                      >
+                        {checked && <Check className="w-3 h-3" />}
+                        <span>{cls.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-3">
               <div className="p-3 bg-slate-50 border border-neutral-200 rounded-none text-xs text-slate-700 space-y-2">
